@@ -42,11 +42,12 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def check_db_connection(db_engine: Engine | None = None) -> bool:
-    """Verify PostgreSQL connectivity using a lightweight SELECT 1 query."""
+    """Verify PostgreSQL connectivity and migrated schema availability."""
     target_engine = db_engine or engine
     try:
         with target_engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+            conn.execute(text("SELECT 1 FROM categories LIMIT 1"))
         return True
     except SQLAlchemyError as exc:
         logger.error("PostgreSQL readiness check failed: %s", exc.__class__.__name__)
