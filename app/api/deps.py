@@ -1,0 +1,78 @@
+"""FastAPI authentication and role-based authorization dependencies."""
+
+from collections.abc import Callable
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.auth import decode_access_token
+from app.core.config import Settings
+from app.db.session import get_db
+from app.models.admin_user import AdminRole, AdminUser
+from app.models.revoked_token import RevokedToken
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_current_admin(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> AdminUser:
+    """Authenticate Bearer JWT and return the active AdminUser."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+
+    settings: Settings = request.app.state.settings
+    try:
+        payload = decode_access_token(credentials.credentials, settings.SECRET_KEY)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+        ) from exc
+
+    jti = payload.get("jti", "")
+    if jti and db.scalar(select(RevokedToken.id).where(RevokedToken.jti == jti)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token has been revoked.",
+        )
+
+    try:
+        admin_id = int(payload["sub"])
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token subject.",
+        ) from exc
+
+    admin = db.get(AdminUser, admin_id)
+    if admin is None or not admin.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account is inactive or not found.",
+        )
+
+    request.state.token_payload = payload
+    return admin
+
+
+def require_roles(*allowed_roles: AdminRole | str) -> Callable[[AdminUser], AdminUser]:
+    """Return a dependency that enforces role-based access control."""
+    allowed = {r.value if isinstance(r, AdminRole) else r for r in allowed_roles}
+
+    def _check_role(current_admin: AdminUser = Depends(get_current_admin)) -> AdminUser:
+        if current_admin.role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions for this action.",
+            )
+        return current_admin
+
+    return _check_role
