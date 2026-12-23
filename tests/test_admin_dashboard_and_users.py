@@ -219,7 +219,21 @@ def test_admin_httponly_cookie_session_flow(client: TestClient, db_session: Sess
     assert me_resp.status_code == 200
     assert me_resp.json()["role"] == "super_admin"
 
-    # Logout revokes token and clears cookie
-    logout_resp = client.post("/api/v1/admin/auth/logout")
+    # Cookie-authenticated state-changing request without Origin/Referer is rejected (403 CSRF)
+    csrf_missing = client.post("/api/v1/admin/auth/logout")
+    assert csrf_missing.status_code == 403
+
+    # Cookie-authenticated state-changing request from untrusted Origin is rejected (403 CSRF)
+    csrf_bad = client.post(
+        "/api/v1/admin/auth/logout",
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert csrf_bad.status_code == 403
+
+    # Logout with trusted Origin revokes token and clears cookie
+    logout_resp = client.post(
+        "/api/v1/admin/auth/logout",
+        headers={"Origin": "http://localhost:8081"},
+    )
     assert logout_resp.status_code == 200
     assert client.get("/api/v1/admin/auth/me").status_code == 401
