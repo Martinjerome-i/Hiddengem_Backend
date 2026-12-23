@@ -7,7 +7,7 @@ from app.core.config import Settings
 
 
 def test_development_defaults_valid() -> None:
-    settings = Settings(APP_ENV="development")
+    settings = Settings(_env_file=None, APP_ENV="development")
     assert settings.API_V1_PREFIX == "/api/v1"
     assert settings.CORS_ALLOWED_ORIGINS == ["http://localhost:8081", "http://127.0.0.1:8081"]
 

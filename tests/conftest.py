@@ -29,6 +29,7 @@ def _get_test_db_url() -> str:
 def test_settings() -> Settings:
     """Provide isolated test settings targeting hiddengem_test."""
     return Settings(
+        _env_file=None,
         APP_NAME="Hidden Gem Cafe API (Test)",
         APP_ENV="test",
         DEBUG=False,
@@ -37,6 +38,7 @@ def test_settings() -> Settings:
         TEST_DATABASE_URL=_get_test_db_url(),
         CORS_ALLOWED_ORIGINS=["http://localhost:8081", "http://127.0.0.1:8081"],
         TRUSTED_HOSTS=["localhost", "127.0.0.1", "testserver"],
+        WHATSAPP_WEBHOOK_SECRET="dev-whatsapp-webhook-secret",
     )
 
 
