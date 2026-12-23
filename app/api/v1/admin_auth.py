@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
 def admin_login(
     payload: AdminLoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> AdminTokenResponse:
     """Authenticate an active admin user and issue a signed JWT."""
@@ -46,6 +47,15 @@ def admin_login(
         role=user.role,
         secret_key=settings.SECRET_KEY,
     )
+    response.set_cookie(
+        key="hg_admin_token",
+        value=token,
+        max_age=expires_in,
+        httponly=True,
+        secure=settings.APP_ENV == "production",
+        samesite="lax",
+        path="/",
+    )
     return AdminTokenResponse(
         access_token=token,
         expires_in=expires_in,
@@ -56,6 +66,7 @@ def admin_login(
 @router.post("/logout", status_code=status.HTTP_200_OK, summary="Admin Logout")
 def admin_logout(
     request: Request,
+    response: Response,
     _: AdminUser = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
@@ -69,6 +80,7 @@ def admin_logout(
         if db.scalar(select(RevokedToken.id).where(RevokedToken.jti == jti)) is None:
             db.add(RevokedToken(jti=jti, expires_at=datetime.fromtimestamp(exp, tz=timezone.utc)))
         db.commit()
+    response.delete_cookie(key="hg_admin_token", path="/")
     return {"status": "logged_out"}
 
 

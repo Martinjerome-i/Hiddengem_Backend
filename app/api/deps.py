@@ -21,8 +21,16 @@ def get_current_admin(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> AdminUser:
-    """Authenticate Bearer JWT and return the active AdminUser."""
-    if credentials is None or credentials.scheme.lower() != "bearer":
+    """Authenticate Bearer JWT (or HttpOnly admin cookie) and return the active AdminUser."""
+    raw_token: str | None = None
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        raw_token = credentials.credentials
+    else:
+        cookie_token = request.cookies.get("hg_admin_token")
+        if cookie_token:
+            raw_token = cookie_token
+
+    if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
@@ -30,7 +38,7 @@ def get_current_admin(
 
     settings: Settings = request.app.state.settings
     try:
-        payload = decode_access_token(credentials.credentials, settings.SECRET_KEY)
+        payload = decode_access_token(raw_token, settings.SECRET_KEY)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.db.session import get_db
-from app.models import AdminRole, AdminUser, Order, OrderSource, OrderStatus, PaymentStatus
+from app.models import AdminRole, AdminUser, Category, Order, OrderSource, OrderStatus, PaymentStatus, Product
 from app.schemas.admin_dashboard import AdminDashboardResponse
 
 router = APIRouter(prefix="/admin/dashboard", tags=["admin-dashboard"])
@@ -48,6 +48,20 @@ def get_admin_dashboard(
         )
     ).one()
 
+    cat_row = db.execute(
+        select(
+            func.count(Category.id).label("total_categories"),
+            func.coalesce(func.sum(case((Category.is_active.is_(True), 1), else_=0)), 0).label("active_categories"),
+        )
+    ).one()
+
+    prod_row = db.execute(
+        select(
+            func.count(Product.id).label("total_products"),
+            func.coalesce(func.sum(case((Product.is_active.is_(True), 1), else_=0)), 0).label("active_products"),
+        )
+    ).one()
+
     return AdminDashboardResponse(
         total_orders=int(row.total_orders),
         today_orders=int(row.today_orders),
@@ -61,4 +75,8 @@ def get_admin_dashboard(
         website_orders=int(row.website_orders),
         whatsapp_orders=int(row.whatsapp_orders),
         collected_sales_inr=Decimal(row.collected_sales_inr).quantize(Decimal("0.01")),
+        total_products=int(prod_row.total_products),
+        active_products=int(prod_row.active_products),
+        total_categories=int(cat_row.total_categories),
+        active_categories=int(cat_row.active_categories),
     )

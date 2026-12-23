@@ -20,4 +20,8 @@ class AdminDashboardResponse(BaseModel):
     website_orders: int
     whatsapp_orders: int
     collected_sales_inr: Decimal
+    total_products: int = 0
+    active_products: int = 0
+    total_categories: int = 0
+    active_categories: int = 0
     currency: str = "INR"

@@ -131,3 +131,95 @@ def test_repo_image_path_validation_prevents_traversal_and_remote_urls() -> None
             assert False, f"Expected ValueError for {bad}"
         except ValueError:
             pass
+
+
+def test_dashboard_catalog_counts_customers_and_audit_logs(
+    client: TestClient,
+    db_session: Session,
+    super_admin_headers: dict[str, str],
+    manager_headers: dict[str, str],
+) -> None:
+    seed_database(db_session)
+    fries = db_session.scalar(select(Product).where(Product.slug == "snacks-french-fries"))
+    assert fries is not None
+
+    order_resp = client.post(
+        "/api/v1/orders",
+        json={
+            "customer_name": "Priya Anand",
+            "customer_phone": "+919876543210",
+            "delivery_address": "12 Gandhi Rd, Pollachi",
+            "latitude": "10.665000",
+            "longitude": "77.008200",
+            "items": [{"product_id": fries.id, "quantity": 1}],
+        },
+    )
+    assert order_resp.status_code == 201
+    order_num = order_resp.json()["order_number"]
+
+    assert (
+        client.patch(
+            f"/api/v1/admin/orders/{order_num}/status",
+            headers=super_admin_headers,
+            json={"status": "confirmed", "reason": "Verified by super admin"},
+        ).status_code
+        == 200
+    )
+
+    dash = client.get("/api/v1/admin/dashboard", headers=super_admin_headers)
+    assert dash.status_code == 200
+    d = dash.json()
+    assert d["total_categories"] == 11
+    assert d["active_categories"] == 11
+    assert d["total_products"] == 46
+    assert d["active_products"] == 46
+
+    cust = client.get("/api/v1/admin/customers?search=Priya", headers=super_admin_headers)
+    assert cust.status_code == 200
+    c_body = cust.json()
+    assert c_body["total"] == 1
+    assert c_body["items"][0]["name"] == "Priya Anand"
+    assert "987654" not in c_body["items"][0]["phone_masked"]
+    assert c_body["items"][0]["orders_count"] == 1
+
+    # Manager cannot view audit logs; super_admin can
+    assert client.get("/api/v1/admin/audit-logs", headers=manager_headers).status_code == 403
+    logs = client.get("/api/v1/admin/audit-logs", headers=super_admin_headers)
+    assert logs.status_code == 200
+    l_body = logs.json()
+    assert l_body["total"] >= 1
+    assert any(item["order_number"] == order_num and item["new_status"] == "confirmed" for item in l_body["items"])
+
+
+def test_admin_httponly_cookie_session_flow(client: TestClient, db_session: Session) -> None:
+    from app.core.auth import hash_password
+    from app.models import AdminRole, AdminUser
+
+    user = AdminUser(
+        name="Cookie Super Admin",
+        email="cookie-super@hiddengem.test",
+        password_hash=hash_password("CookieSecret123!"),
+        role=AdminRole.SUPER_ADMIN.value,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    login_resp = client.post(
+        "/api/v1/admin/auth/login",
+        json={"email": "cookie-super@hiddengem.test", "password": "CookieSecret123!"},
+    )
+    assert login_resp.status_code == 200
+    assert "hg_admin_token" in login_resp.cookies
+    set_cookie_header = login_resp.headers.get("set-cookie", "").lower()
+    assert "httponly" in set_cookie_header
+
+    # Subsequent /me without Authorization header succeeds via HttpOnly cookie
+    me_resp = client.get("/api/v1/admin/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["role"] == "super_admin"
+
+    # Logout revokes token and clears cookie
+    logout_resp = client.post("/api/v1/admin/auth/logout")
+    assert logout_resp.status_code == 200
+    assert client.get("/api/v1/admin/auth/me").status_code == 401
