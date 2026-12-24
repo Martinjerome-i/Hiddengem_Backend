@@ -37,6 +37,29 @@ class AdminTokenResponse(BaseModel):
     user: AdminUserResponse
 
 
+class SuperAdminSetupRequest(BaseModel):
+    """One-time protected Super Admin bootstrap/reset payload."""
+
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+    name: str = Field(default="Owner", min_length=2, max_length=120)
+    setup_secret: str = Field(min_length=1, max_length=256)
+
+
+class SuperAdminSetupStatusResponse(BaseModel):
+    """Non-sensitive availability status for one-time Super Admin setup."""
+
+    enabled: bool
+    completed: bool
+
+
+class SuperAdminSetupResponse(BaseModel):
+    """Result of one-time Super Admin setup."""
+
+    status: Literal["completed"] = "completed"
+    user: AdminUserResponse
+
+
 class CategoryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     slug: str = Field(min_length=1, max_length=140, pattern=r"^[a-z0-9-]+$")

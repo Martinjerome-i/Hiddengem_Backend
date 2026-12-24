@@ -100,6 +100,20 @@ def get_current_admin(
             detail="Account is inactive or not found.",
         )
 
+    try:
+        token_tv = int(payload.get("tv", 1))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token version.",
+        ) from exc
+
+    if token_tv != admin.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication session has been revoked.",
+        )
+
     request.state.token_payload = payload
     return admin
 

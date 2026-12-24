@@ -47,6 +47,7 @@ def create_access_token(
     role: str,
     secret_key: str,
     expires_in_seconds: int = 3600,
+    token_version: int = 1,
 ) -> tuple[str, int]:
     """Create a signed HS256 JWT token and return (token, expires_in_seconds)."""
     now = int(time.time())
@@ -54,6 +55,7 @@ def create_access_token(
     payload = {
         "sub": subject,
         "role": role,
+        "tv": token_version,
         "iat": now,
         "exp": now + expires_in_seconds,
         "jti": secrets.token_hex(16),
