@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -27,6 +27,7 @@ class AdminUser(TimestampMixin, Base):
             "role IN ('super_admin', 'admin', 'manager')",
             name="valid_admin_role",
         ),
+        Index("ix_admin_users_role_active_id", "role", "is_active", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

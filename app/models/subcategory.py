@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -19,6 +19,7 @@ class Subcategory(TimestampMixin, Base):
     __tablename__ = "subcategories"
     __table_args__ = (
         UniqueConstraint("category_id", "slug", name="uq_subcategories_category_slug"),
+        Index("ix_subcategories_cat_active_order_id", "category_id", "is_active", "display_order", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

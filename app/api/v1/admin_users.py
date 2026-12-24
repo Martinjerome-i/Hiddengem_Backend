@@ -1,8 +1,8 @@
 """Admin user management endpoints (no public registration)."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Literal
@@ -12,6 +12,12 @@ from app.core.auth import hash_password
 from app.db.session import get_db
 from app.models import AdminRole, AdminUser
 from app.schemas.admin import AdminUserResponse
+from app.schemas.pagination import (
+    DEFAULT_PAGE_SIZE,
+    PaginatedResponse,
+    compute_total_pages,
+    validate_page_size,
+)
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
 
@@ -33,13 +39,52 @@ class AdminUserUpdate(BaseModel):
     is_active: bool | None = None
 
 
-@router.get("", response_model=list[AdminUserResponse], summary="List Admin Users")
+@router.get(
+    "",
+    response_model=list[AdminUserResponse] | PaginatedResponse[AdminUserResponse],
+    summary="List Admin Users",
+)
 def list_admin_users(
+    paginated: bool = Query(default=False),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE),
+    search: str | None = Query(default=None),
+    role: Literal["super_admin", "admin", "manager"] | None = Query(default=None),
+    is_active: bool | None = Query(default=None),
+    sort: Literal["id_asc", "newest", "name_asc"] = Query(default="id_asc"),
     _: AdminUser = Depends(READ_ROLES),
     db: Session = Depends(get_db),
-) -> list[AdminUserResponse]:
-    users = db.scalars(select(AdminUser).order_by(AdminUser.id.asc())).all()
-    return [AdminUserResponse.model_validate(u) for u in users]
+) -> list[AdminUserResponse] | PaginatedResponse[AdminUserResponse]:
+    filters = []
+    if role is not None:
+        filters.append(AdminUser.role == role)
+    if is_active is not None:
+        filters.append(AdminUser.is_active.is_(is_active))
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        filters.append(or_(AdminUser.name.ilike(q), AdminUser.email.ilike(q)))
+
+    order_clauses = {
+        "id_asc": (AdminUser.id.asc(),),
+        "newest": (AdminUser.created_at.desc(), AdminUser.id.desc()),
+        "name_asc": (AdminUser.name.asc(), AdminUser.id.asc()),
+    }[sort]
+
+    stmt = select(AdminUser).where(*filters).order_by(*order_clauses)
+    if not paginated:
+        users = db.scalars(stmt).all()
+        return [AdminUserResponse.model_validate(u) for u in users]
+
+    valid_size = validate_page_size(page_size)
+    total = int(db.scalar(select(func.count(AdminUser.id)).where(*filters)) or 0)
+    users = db.scalars(stmt.offset((page - 1) * valid_size).limit(valid_size)).all()
+    return PaginatedResponse[AdminUserResponse](
+        items=[AdminUserResponse.model_validate(u) for u in users],
+        total=total,
+        page=page,
+        page_size=valid_size,
+        total_pages=compute_total_pages(total, valid_size),
+    )
 
 
 @router.post("", response_model=AdminUserResponse, status_code=status.HTTP_201_CREATED, summary="Create Admin User")
