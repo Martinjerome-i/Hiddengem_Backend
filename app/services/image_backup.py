@@ -326,11 +326,13 @@ def attach_asset_to_product(
 
 
 def get_effective_image_url(asset: ProductImageAsset, cloudinary_healthy: bool) -> str | None:
-    """Return active delivery URL with automatic fallback to verified Git backup."""
+    """Return active delivery URL with automatic fallback to verified Git backup proxy."""
     if cloudinary_healthy and asset.cloudinary_status == "ACTIVE" and asset.cloudinary_url:
         return asset.cloudinary_url
-    if asset.backup_status == "BACKED_UP" and asset.github_backup_url:
-        return asset.github_backup_url
+    if asset.backup_status == "BACKED_UP":
+        if get_settings().ASSETS_PUBLIC_BASE_URL and asset.github_backup_url:
+            return asset.github_backup_url
+        return f"/api/v1/assets/products/{asset.image_uuid}.webp"
     return asset.cloudinary_url or asset.github_backup_url
 
 

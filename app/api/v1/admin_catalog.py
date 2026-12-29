@@ -361,10 +361,10 @@ async def admin_upload_product_image(
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    active_url = (
-        asset.cloudinary_url
-        if asset.active_image_provider == "cloudinary"
-        else asset.github_backup_url
+    from app.services.image_backup import get_effective_image_url
+
+    active_url = get_effective_image_url(
+        asset, cloudinary_healthy=(asset.cloudinary_status == "ACTIVE")
     )
     return {
         "image_url": active_url,

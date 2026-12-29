@@ -152,6 +152,9 @@ class ExternalUrlStorageProvider:
         if self.assets_public_base_url and cleaned.startswith(f"{self.assets_public_base_url}/"):
             return cleaned
 
+        if cleaned.startswith("/api/v1/assets/products/") and cleaned.endswith(".webp"):
+            return cleaned
+
         raise ValueError(
             f"Image path must reference a repository asset under {self.ALLOWED_REPO_PREFIX}"
             " or a verified Cloudinary / GitHub Assets URL."
@@ -424,8 +427,79 @@ class GitHubLfsClient:
                 raise RuntimeError(f"GitHub Contents API returned HTTP {put_resp.status_code}.")
 
         public_url = self.build_public_url(clean_path)
-        self.verify_public_url(public_url)
+        if self.public_base_url:
+            self.verify_public_url(public_url)
+        else:
+            self.download_and_verify_webp(clean_path, oid_sha256)
         return public_url
+
+    def download_and_verify_webp(self, asset_path: str, expected_sha256: str) -> bytes:
+        """Download actual WebP binary from private GitHub LFS and verify SHA-256 + magic bytes."""
+        if not self.is_configured:
+            raise StorageNotConfiguredError("GitHub Assets repository credentials are not configured.")
+
+        clean_path = asset_path.lstrip("/")
+        contents_url = f"https://api.github.com/repos/{self.owner}/{self.repo}/contents/{clean_path}"
+        gh_headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        with httpx.Client(timeout=20.0) as client:
+            c_resp = client.get(contents_url, headers=gh_headers, params={"ref": self.branch})
+            if c_resp.status_code != 200:
+                raise RuntimeError(f"GitHub Contents API returned HTTP {c_resp.status_code}.")
+            c_data = c_resp.json()
+            raw_b64 = (c_data.get("content") or "").replace("\n", "")
+            pointer_text = base64.b64decode(raw_b64).decode("utf-8", "ignore")
+
+            oid = ""
+            size_bytes = 0
+            for line in pointer_text.splitlines():
+                if line.startswith("oid sha256:"):
+                    oid = line.split("oid sha256:", 1)[1].strip()
+                elif line.startswith("size "):
+                    size_bytes = int(line.split("size ", 1)[1].strip())
+            if not oid or oid != expected_sha256 or size_bytes <= 0:
+                raise RuntimeError("GitHub LFS pointer metadata mismatch.")
+
+            batch_url = f"https://github.com/{self.owner}/{self.repo}.git/info/lfs/objects/batch"
+            b_resp = client.post(
+                batch_url,
+                auth=("x-access-token", self.token),
+                headers={
+                    "Accept": "application/vnd.git-lfs+json",
+                    "Content-Type": "application/vnd.git-lfs+json",
+                },
+                json={
+                    "operation": "download",
+                    "transfers": ["basic"],
+                    "objects": [{"oid": oid, "size": size_bytes}],
+                    "hash_algo": "sha256",
+                },
+            )
+            if b_resp.status_code >= 400:
+                raise RuntimeError(f"GitHub LFS download batch returned HTTP {b_resp.status_code}.")
+            objects = b_resp.json().get("objects") or []
+            if not objects or objects[0].get("error"):
+                raise RuntimeError("GitHub LFS download object error.")
+            dl_action = (objects[0].get("actions") or {}).get("download")
+            if not dl_action or not dl_action.get("href"):
+                raise RuntimeError("GitHub LFS download URL missing.")
+
+            dl_headers = dict(dl_action.get("header") or {})
+            img_resp = client.get(dl_action["href"], headers=dl_headers, follow_redirects=True)
+            if img_resp.status_code != 200:
+                raise RuntimeError(f"GitHub LFS binary download returned HTTP {img_resp.status_code}.")
+            data = img_resp.content
+
+        if data.startswith(b"version https://git-lfs.github.com"):
+            raise RuntimeError("GitHub LFS download returned pointer text instead of binary.")
+        if hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise RuntimeError("Downloaded GitHub LFS binary failed SHA-256 verification.")
+        if detect_image_signature(data) != "image/webp":
+            raise RuntimeError("Downloaded GitHub LFS binary is not a valid WebP image.")
+        return data
 
     def verify_public_url(self, public_url: str) -> None:
         """Verify actual image binary delivery (never accepts 130-byte LFS pointers)."""
