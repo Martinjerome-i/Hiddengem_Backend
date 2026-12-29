@@ -56,6 +56,7 @@ class PublicMenuResponse(BaseModel):
 
     currency: str = "INR"
     menu_availability_policy: str = "available_only"
+    product_image_upload_enabled: bool = True
     categories: list[PublicCategoryDetailSchema]
 
 

@@ -116,6 +116,16 @@ class ProductUpdate(BaseModel):
     display_order: int | None = Field(default=None, ge=0)
 
 
+class ProductImageStatusSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    active_image_provider: str
+    cloudinary_status: str
+    backup_status: str
+    cloudinary_url: str | None = None
+    github_backup_url: str | None = None
+
+
 class ProductAdminResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -131,6 +141,7 @@ class ProductAdminResponse(BaseModel):
     display_order: int
     created_at: datetime
     updated_at: datetime
+    image_asset: ProductImageStatusSummary | None = None
 
 
 class BusinessSettingsResponse(BaseModel):
@@ -148,6 +159,7 @@ class BusinessSettingsResponse(BaseModel):
     currency: str
     is_active: bool
     menu_availability_policy: Literal["all_active", "available_only"] = "available_only"
+    product_image_upload_enabled: bool = True
     updated_at: datetime
 
 
@@ -163,6 +175,37 @@ class BusinessSettingsUpdate(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=8)
     is_active: bool | None = None
     menu_availability_policy: Literal["all_active", "available_only"] | None = None
+
+
+class CloudinaryStatusSummary(BaseModel):
+    usage_percent: float
+    warning_level: str
+    storage_used_bytes: int
+    bandwidth_used_bytes: int
+    transformations_count: int
+    credits_used: float
+    credits_limit: float
+    is_healthy: bool
+    last_checked_at: datetime | None = None
+    last_error: str | None = None
+
+
+class BackupQueueSummary(BaseModel):
+    pending: int
+    processing: int
+    succeeded: int
+    failed: int
+    dead_letter: int
+
+
+class DeenSettingsResponse(BaseModel):
+    product_image_upload_enabled: bool
+    cloudinary: CloudinaryStatusSummary
+    backup_queue: BackupQueueSummary
+
+
+class DeenSettingsUpdate(BaseModel):
+    product_image_upload_enabled: bool
 
 
 class DeliverySettingsResponse(BaseModel):

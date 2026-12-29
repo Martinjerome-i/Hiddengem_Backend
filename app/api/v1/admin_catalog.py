@@ -1,21 +1,22 @@
-"""Admin CRUD endpoints for categories, products, and product image uploads."""
+"""Admin CRUD endpoints for categories, products, and dual-provider product image uploads."""
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.db.session import get_db
-from app.models import AdminRole, AdminUser, Category, Product
+from app.models import AdminRole, AdminUser, BusinessSettings, Category, Product, ProductImageAsset
 from app.schemas.admin import (
     CategoryAdminResponse,
     CategoryCreate,
     CategoryUpdate,
     ProductAdminResponse,
     ProductCreate,
+    ProductImageStatusSummary,
     ProductUpdate,
 )
 from app.schemas.pagination import (
@@ -23,6 +24,12 @@ from app.schemas.pagination import (
     PaginatedResponse,
     compute_total_pages,
     validate_page_size,
+)
+from app.services.image_backup import (
+    attach_asset_to_product,
+    get_warning_level,
+    refresh_cloudinary_status,
+    upload_product_image_dual,
 )
 from app.services.storage import MAX_IMAGE_SIZE_BYTES, StorageNotConfiguredError, get_storage_provider
 
@@ -39,6 +46,30 @@ def _validate_image_if_present(image_url: str | None) -> str | None:
         return get_storage_provider().validate_url(image_url)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+def _attach_image_assets_to_responses(
+    db: Session, products: list[Product]
+) -> list[ProductAdminResponse]:
+    if not products:
+        return []
+    ids = [p.id for p in products]
+    assets = db.scalars(
+        select(ProductImageAsset).where(
+            ProductImageAsset.product_id.in_(ids),
+            ProductImageAsset.is_current.is_(True),
+        )
+    ).all()
+    asset_map = {a.product_id: a for a in assets if a.product_id is not None}
+
+    result: list[ProductAdminResponse] = []
+    for prod in products:
+        resp = ProductAdminResponse.model_validate(prod)
+        asset = asset_map.get(prod.id)
+        if asset is not None:
+            resp.image_asset = ProductImageStatusSummary.model_validate(asset)
+        result.append(resp)
+    return result
 
 
 # --- Categories ---
@@ -182,13 +213,13 @@ def admin_list_products(
     stmt = select(Product).where(*filters).order_by(*order_clauses)
     if not paginated:
         rows = db.scalars(stmt).all()
-        return [ProductAdminResponse.model_validate(r) for r in rows]
+        return _attach_image_assets_to_responses(db, rows)
 
     valid_size = validate_page_size(page_size)
     total = int(db.scalar(select(func.count(Product.id)).where(*filters)) or 0)
     rows = db.scalars(stmt.offset((page - 1) * valid_size).limit(valid_size)).all()
     return PaginatedResponse[ProductAdminResponse](
-        items=[ProductAdminResponse.model_validate(r) for r in rows],
+        items=_attach_image_assets_to_responses(db, rows),
         total=total,
         page=page,
         page_size=valid_size,
@@ -218,7 +249,11 @@ def admin_create_product(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Product slug already exists.") from exc
     db.refresh(prod)
-    return ProductAdminResponse.model_validate(prod)
+    if prod.image_url:
+        attach_asset_to_product(
+            db, product=prod, new_image_url=prod.image_url, previous_image_url=None
+        )
+    return _attach_image_assets_to_responses(db, [prod])[0]
 
 
 @router.patch("/products/{product_id}", response_model=ProductAdminResponse)
@@ -231,6 +266,7 @@ def admin_update_product(
     prod = db.get(Product, product_id)
     if prod is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    previous_image_url = prod.image_url
     updates = payload.model_dump(exclude_unset=True)
     if "category_id" in updates:
         _validate_product_category(db, updates["category_id"])
@@ -244,7 +280,14 @@ def admin_update_product(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Product slug already exists.") from exc
     db.refresh(prod)
-    return ProductAdminResponse.model_validate(prod)
+    if "image_url" in updates:
+        attach_asset_to_product(
+            db,
+            product=prod,
+            new_image_url=prod.image_url,
+            previous_image_url=previous_image_url,
+        )
+    return _attach_image_assets_to_responses(db, [prod])[0]
 
 
 @router.delete("/products/{product_id}", response_model=ProductAdminResponse)
@@ -260,17 +303,42 @@ def admin_soft_delete_product(
     prod.is_active = False
     db.commit()
     db.refresh(prod)
-    return ProductAdminResponse.model_validate(prod)
+    return _attach_image_assets_to_responses(db, [prod])[0]
 
 
-# --- Product Image Upload ---
+# --- Dual-Provider Product Image Upload & Status ---
+
+@router.get("/uploads/config")
+def admin_get_upload_config(
+    _: AdminUser = Depends(READ_ROLES),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    biz = db.scalar(select(BusinessSettings).order_by(BusinessSettings.id.asc()).limit(1))
+    enabled = bool(biz.product_image_upload_enabled) if biz is not None else True
+    cloud_row, warn_level = refresh_cloudinary_status(db)
+    return {
+        "product_image_upload_enabled": enabled,
+        "cloudinary_healthy": cloud_row.is_healthy,
+        "cloudinary_usage_percent": cloud_row.usage_percent,
+        "warning_level": get_warning_level(cloud_row.usage_percent, cloud_row.is_healthy),
+    }
+
 
 @router.post("/uploads/product-image", status_code=status.HTTP_201_CREATED)
 async def admin_upload_product_image(
     file: UploadFile = File(...),
+    product_id: int | None = Form(default=None),
     _: AdminUser = Depends(WRITE_ROLES),
+    db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    """Validate and upload a product image to persistent object storage."""
+    """Validate, convert to WebP, upload to Cloudinary, and queue/verify GitHub LFS backup."""
+    biz = db.scalar(select(BusinessSettings).order_by(BusinessSettings.id.asc()).limit(1))
+    if biz is not None and not biz.product_image_upload_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Product image upload is currently disabled by Super Admin.",
+        )
+
     data = await file.read(MAX_IMAGE_SIZE_BYTES + 1)
     if len(data) > MAX_IMAGE_SIZE_BYTES:
         raise HTTPException(
@@ -278,12 +346,13 @@ async def admin_upload_product_image(
             detail=f"Image size must not exceed {MAX_IMAGE_SIZE_BYTES // (1024 * 1024)} MB.",
         )
 
-    provider = get_storage_provider()
     try:
-        meta = provider.upload_image(
+        asset = upload_product_image_dual(
+            db,
             filename=file.filename or "upload.jpg",
             content_type=file.content_type or "",
-            data=data,
+            raw_bytes=data,
+            product_id=product_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
@@ -292,8 +361,18 @@ async def admin_upload_product_image(
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
+    active_url = (
+        asset.cloudinary_url
+        if asset.active_image_provider == "cloudinary"
+        else asset.github_backup_url
+    )
     return {
-        "image_url": meta.url,
-        "content_type": meta.content_type,
-        "size_bytes": meta.size_bytes,
+        "image_url": active_url,
+        "image_uuid": asset.image_uuid,
+        "image_checksum": asset.image_checksum,
+        "active_image_provider": asset.active_image_provider,
+        "cloudinary_status": asset.cloudinary_status,
+        "backup_status": asset.backup_status,
+        "cloudinary_url": asset.cloudinary_url,
+        "github_backup_url": asset.github_backup_url,
     }

@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.db.session import get_db
-from app.models import BusinessSettings, Category, Product
+from app.models import BusinessSettings, Category, Product, ProductImageAsset, StorageProviderStatus
 from app.schemas.menu import (
     PaginatedProductsResponse,
     PublicCategoryDetailSchema,
@@ -13,23 +13,72 @@ from app.schemas.menu import (
     PublicMenuResponse,
     PublicProductSchema,
 )
+from app.services.image_backup import get_effective_image_url
 
 router = APIRouter(tags=["public-menu"])
 
 
-def _get_menu_availability_policy(db: Session) -> str:
-    policy = db.scalar(
-        select(BusinessSettings.menu_availability_policy)
-        .order_by(BusinessSettings.id.asc())
-        .limit(1)
+def _get_menu_flags(db: Session) -> tuple[str, bool, bool]:
+    biz = db.scalar(select(BusinessSettings).order_by(BusinessSettings.id.asc()).limit(1))
+    policy = (
+        biz.menu_availability_policy
+        if biz and biz.menu_availability_policy in ("all_active", "available_only")
+        else "available_only"
     )
-    return policy if policy in ("all_active", "available_only") else "available_only"
+    upload_enabled = bool(biz.product_image_upload_enabled) if biz is not None else True
+    cloud = db.scalar(
+        select(StorageProviderStatus).where(StorageProviderStatus.provider == "cloudinary")
+    )
+    cloud_healthy = bool(cloud.is_healthy) if cloud is not None else True
+    return policy, upload_enabled, cloud_healthy
 
 
-def _build_category_detail(category: Category, policy: str) -> PublicCategoryDetailSchema:
+def _serialize_public_product(
+    prod: Product,
+    *,
+    upload_enabled: bool,
+    cloud_healthy: bool,
+    asset_map: dict[int, ProductImageAsset],
+) -> PublicProductSchema:
+    schema = PublicProductSchema.model_validate(prod)
+    if not upload_enabled:
+        schema.image_url = None
+    else:
+        asset = asset_map.get(prod.id)
+        if asset is not None:
+            effective = get_effective_image_url(asset, cloud_healthy)
+            if effective:
+                schema.image_url = effective
+    return schema
+
+
+def _load_current_assets_map(db: Session, product_ids: list[int]) -> dict[int, ProductImageAsset]:
+    if not product_ids:
+        return {}
+    rows = db.scalars(
+        select(ProductImageAsset).where(
+            ProductImageAsset.product_id.in_(product_ids),
+            ProductImageAsset.is_current.is_(True),
+        )
+    ).all()
+    return {r.product_id: r for r in rows if r.product_id is not None}
+
+
+def _build_category_detail(
+    category: Category,
+    policy: str,
+    upload_enabled: bool,
+    cloud_healthy: bool,
+    asset_map: dict[int, ProductImageAsset],
+) -> PublicCategoryDetailSchema:
     only_available = policy == "available_only"
     active_products = [
-        PublicProductSchema.model_validate(prod)
+        _serialize_public_product(
+            prod,
+            upload_enabled=upload_enabled,
+            cloud_healthy=cloud_healthy,
+            asset_map=asset_map,
+        )
         for prod in sorted(category.products, key=lambda p: (p.display_order, p.id))
         if prod.is_active and (not only_available or prod.is_available)
     ]
@@ -47,7 +96,7 @@ def _build_category_detail(category: Category, policy: str) -> PublicCategoryDet
 @router.get("/menu", response_model=PublicMenuResponse, summary="Full Public Menu")
 def get_full_menu(db: Session = Depends(get_db)) -> PublicMenuResponse:
     """Return active categories and active products according to menu availability policy."""
-    policy = _get_menu_availability_policy(db)
+    policy, upload_enabled, cloud_healthy = _get_menu_flags(db)
     stmt = (
         select(Category)
         .where(Category.is_active.is_(True))
@@ -55,10 +104,16 @@ def get_full_menu(db: Session = Depends(get_db)) -> PublicMenuResponse:
         .order_by(Category.display_order.asc(), Category.id.asc())
     )
     categories = db.scalars(stmt).all()
+    prod_ids = [p.id for c in categories for p in c.products]
+    asset_map = _load_current_assets_map(db, prod_ids) if upload_enabled else {}
     return PublicMenuResponse(
         currency="INR",
         menu_availability_policy=policy,
-        categories=[_build_category_detail(cat, policy) for cat in categories],
+        product_image_upload_enabled=upload_enabled,
+        categories=[
+            _build_category_detail(cat, policy, upload_enabled, cloud_healthy, asset_map)
+            for cat in categories
+        ],
     )
 
 
@@ -76,7 +131,7 @@ def list_categories(db: Session = Depends(get_db)) -> list[PublicCategorySchema]
 @router.get("/categories/{slug}", response_model=PublicCategoryDetailSchema, summary="Get Category Detail")
 def get_category(slug: str, db: Session = Depends(get_db)) -> PublicCategoryDetailSchema:
     """Return an active category with its active products according to menu availability policy."""
-    policy = _get_menu_availability_policy(db)
+    policy, upload_enabled, cloud_healthy = _get_menu_flags(db)
     stmt = (
         select(Category)
         .where(Category.slug == slug, Category.is_active.is_(True))
@@ -85,7 +140,8 @@ def get_category(slug: str, db: Session = Depends(get_db)) -> PublicCategoryDeta
     category = db.scalar(stmt)
     if category is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found.")
-    return _build_category_detail(category, policy)
+    asset_map = _load_current_assets_map(db, [p.id for p in category.products]) if upload_enabled else {}
+    return _build_category_detail(category, policy, upload_enabled, cloud_healthy, asset_map)
 
 
 @router.get(
@@ -105,7 +161,7 @@ def list_category_products(
     if category is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found.")
 
-    policy = _get_menu_availability_policy(db)
+    policy, upload_enabled, cloud_healthy = _get_menu_flags(db)
     enforce_available = (policy == "available_only") if available_only is None else available_only
 
     base_filter = [Product.category_id == category.id, Product.is_active.is_(True)]
@@ -121,11 +177,17 @@ def list_category_products(
         .limit(limit)
         .offset(offset)
     ).all()
+    asset_map = _load_current_assets_map(db, [p.id for p in items]) if upload_enabled else {}
     return PaginatedProductsResponse(
         total=total,
         limit=limit,
         offset=offset,
-        items=[PublicProductSchema.model_validate(item) for item in items],
+        items=[
+            _serialize_public_product(
+                item, upload_enabled=upload_enabled, cloud_healthy=cloud_healthy, asset_map=asset_map
+            )
+            for item in items
+        ],
     )
 
 
@@ -138,7 +200,7 @@ def list_products(
     db: Session = Depends(get_db),
 ) -> PaginatedProductsResponse:
     """List active products with optional category and availability filters."""
-    policy = _get_menu_availability_policy(db)
+    policy, upload_enabled, cloud_healthy = _get_menu_flags(db)
     enforce_available = (policy == "available_only") if available_only is None else available_only
 
     stmt = (
@@ -158,17 +220,25 @@ def list_products(
         .limit(limit)
         .offset(offset)
     ).all()
+    asset_map = _load_current_assets_map(db, [p.id for p in items]) if upload_enabled else {}
     return PaginatedProductsResponse(
         total=total,
         limit=limit,
         offset=offset,
-        items=[PublicProductSchema.model_validate(item) for item in items],
+        items=[
+            _serialize_public_product(
+                item, upload_enabled=upload_enabled, cloud_healthy=cloud_healthy, asset_map=asset_map
+            )
+            for item in items
+        ],
     )
 
 
 @router.get("/products/{slug}", response_model=PublicProductSchema, summary="Get Product Detail")
 def get_product(slug: str, db: Session = Depends(get_db)) -> PublicProductSchema:
     """Return a single active product in an active category."""
+    policy, upload_enabled, cloud_healthy = _get_menu_flags(db)
+    _ = policy
     product = db.scalar(
         select(Product)
         .join(Category, Product.category_id == Category.id)
@@ -177,4 +247,7 @@ def get_product(slug: str, db: Session = Depends(get_db)) -> PublicProductSchema
     )
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
-    return PublicProductSchema.model_validate(product)
+    asset_map = _load_current_assets_map(db, [product.id]) if upload_enabled else {}
+    return _serialize_public_product(
+        product, upload_enabled=upload_enabled, cloud_healthy=cloud_healthy, asset_map=asset_map
+    )

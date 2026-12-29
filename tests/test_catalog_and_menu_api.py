@@ -145,6 +145,10 @@ def test_product_image_upload_validation_and_provider(
     admin_headers: dict[str, str],
     monkeypatch,
 ) -> None:
+    import io
+    from PIL import Image
+    from app.services import image_backup as backup_svc
+
     # 1. Invalid MIME / non-image file rejected with 422
     bad = client.post(
         "/api/v1/admin/uploads/product-image",
@@ -154,11 +158,19 @@ def test_product_image_upload_validation_and_provider(
     assert bad.status_code == 422
 
     # 2. Valid PNG without object storage configured returns 503 (never writes to ephemeral disk)
-    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color=(178, 18, 54)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
     monkeypatch.setattr(
-        admin_catalog_mod,
-        "get_storage_provider",
-        lambda: storage_mod.ExternalUrlStorageProvider(),
+        backup_svc,
+        "get_cloudinary_client",
+        lambda: storage_mod.CloudinaryClient("", "", ""),
+    )
+    monkeypatch.setattr(
+        backup_svc,
+        "get_github_lfs_client",
+        lambda: storage_mod.GitHubLfsClient("", ""),
     )
     unconfigured = client.post(
         "/api/v1/admin/uploads/product-image",
@@ -168,19 +180,21 @@ def test_product_image_upload_validation_and_provider(
     assert unconfigured.status_code == 503
 
     # 3. Configured persistent storage returns 201 and secure CDN URL
-    class FakeConfiguredProvider(storage_mod.ExternalUrlStorageProvider):
-        def __init__(self) -> None:
-            super().__init__(cloud_name="demo-cloud", api_key="k", api_secret="s")
+    class FakeCloud:
+        is_configured = True
 
-        def upload_image(self, filename: str, content_type: str, data: bytes) -> storage_mod.ImageMetadata:
-            self.validate_upload_metadata(filename, content_type, len(data))
+        def fetch_usage(self) -> storage_mod.CloudinaryUsageSnapshot:
+            return storage_mod.CloudinaryUsageSnapshot(10.0, 100, 100, 1, 1.0, 25.0)
+
+        def upload_webp(self, webp_bytes: bytes, image_uuid: str) -> storage_mod.ImageMetadata:
             return storage_mod.ImageMetadata(
-                url="https://res.cloudinary.com/demo-cloud/image/upload/v1/hiddengem/products/cake.png",
-                content_type="image/png",
-                size_bytes=len(data),
+                url=f"https://res.cloudinary.com/demo-cloud/image/upload/v1/hiddengem/products/{image_uuid}.webp",
+                content_type="image/webp",
+                size_bytes=len(webp_bytes),
+                public_id=f"hiddengem/products/{image_uuid}",
             )
 
-    monkeypatch.setattr(admin_catalog_mod, "get_storage_provider", lambda: FakeConfiguredProvider())
+    monkeypatch.setattr(backup_svc, "get_cloudinary_client", lambda: FakeCloud())
     ok = client.post(
         "/api/v1/admin/uploads/product-image",
         headers=admin_headers,

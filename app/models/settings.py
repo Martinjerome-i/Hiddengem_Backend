@@ -28,6 +28,9 @@ class BusinessSettings(TimestampMixin, Base):
     menu_availability_policy: Mapped[str] = mapped_column(
         String(32), default="available_only", nullable=False
     )
+    product_image_upload_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
 
 
 class DeliverySettings(TimestampMixin, Base):

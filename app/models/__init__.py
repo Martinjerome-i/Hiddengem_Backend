@@ -3,6 +3,11 @@
 from app.db.base import Base
 from app.models.admin_user import AdminRole, AdminUser
 from app.models.category import Category
+from app.models.image_asset import (
+    ImageBackupJob,
+    ProductImageAsset,
+    StorageProviderStatus,
+)
 from app.models.order import (
     Customer,
     Order,
@@ -32,6 +37,7 @@ __all__ = [
     "Category",
     "Customer",
     "DeliverySettings",
+    "ImageBackupJob",
     "Order",
     "OrderItem",
     "OrderSource",
@@ -40,7 +46,9 @@ __all__ = [
     "PaymentMethod",
     "PaymentStatus",
     "Product",
+    "ProductImageAsset",
     "RevokedToken",
+    "StorageProviderStatus",
     "SystemSetup",
     "WhatsAppConversationState",
     "WhatsAppSession",
