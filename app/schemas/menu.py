@@ -1,21 +1,8 @@
-"""Pydantic v2 schemas for public menu, categories, subcategories, and products."""
+"""Pydantic v2 schemas for public menu, categories, and products."""
 
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
-
-
-class PublicSubcategorySchema(BaseModel):
-    """Public subcategory representation."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    name: str
-    slug: str
-    description: str | None = None
-    image_url: str | None = None
-    display_order: int
 
 
 class PublicCategoryBriefSchema(BaseModel):
@@ -43,7 +30,6 @@ class PublicProductSchema(BaseModel):
     is_available: bool
     display_order: int
     category: PublicCategoryBriefSchema
-    subcategory: PublicSubcategorySchema | None = None
 
 
 class PublicCategorySchema(BaseModel):
@@ -60,9 +46,8 @@ class PublicCategorySchema(BaseModel):
 
 
 class PublicCategoryDetailSchema(PublicCategorySchema):
-    """Public category with nested active subcategories and active products."""
+    """Public category with nested active products."""
 
-    subcategories: list[PublicSubcategorySchema] = []
     products: list[PublicProductSchema] = []
 
 
@@ -70,6 +55,7 @@ class PublicMenuResponse(BaseModel):
     """Complete public menu payload."""
 
     currency: str = "INR"
+    menu_availability_policy: str = "available_only"
     categories: list[PublicCategoryDetailSchema]
 
 

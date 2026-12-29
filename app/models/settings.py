@@ -25,6 +25,9 @@ class BusinessSettings(TimestampMixin, Base):
     shop_longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6), default=Decimal("77.008200"), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), default="INR", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    menu_availability_policy: Mapped[str] = mapped_column(
+        String(32), default="available_only", nullable=False
+    )
 
 
 class DeliverySettings(TimestampMixin, Base):

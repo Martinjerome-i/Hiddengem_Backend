@@ -11,7 +11,6 @@ from app.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.category import Category
-    from app.models.subcategory import Subcategory
 
 
 class Product(TimestampMixin, Base):
@@ -29,11 +28,6 @@ class Product(TimestampMixin, Base):
         index=True,
         nullable=False,
     )
-    subcategory_id: Mapped[int | None] = mapped_column(
-        ForeignKey("subcategories.id", ondelete="SET NULL"),
-        index=True,
-        nullable=True,
-    )
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     slug: Mapped[str] = mapped_column(String(180), unique=True, index=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -44,4 +38,3 @@ class Product(TimestampMixin, Base):
     display_order: Mapped[int] = mapped_column(Integer, default=0, index=True, nullable=False)
 
     category: Mapped["Category"] = relationship(back_populates="products")
-    subcategory: Mapped["Subcategory | None"] = relationship(back_populates="products")

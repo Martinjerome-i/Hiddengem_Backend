@@ -92,44 +92,8 @@ class CategoryAdminResponse(BaseModel):
     updated_at: datetime
 
 
-class SubcategoryCreate(BaseModel):
-    category_id: int = Field(gt=0)
-    name: str = Field(min_length=1, max_length=120)
-    slug: str = Field(min_length=1, max_length=140, pattern=r"^[a-z0-9-]+$")
-    description: str | None = None
-    image_url: str | None = Field(default=None, max_length=500)
-    display_order: int = Field(default=0, ge=0)
-    is_active: bool = True
-
-
-class SubcategoryUpdate(BaseModel):
-    category_id: int | None = Field(default=None, gt=0)
-    name: str | None = Field(default=None, min_length=1, max_length=120)
-    slug: str | None = Field(default=None, min_length=1, max_length=140, pattern=r"^[a-z0-9-]+$")
-    description: str | None = None
-    image_url: str | None = Field(default=None, max_length=500)
-    display_order: int | None = Field(default=None, ge=0)
-    is_active: bool | None = None
-
-
-class SubcategoryAdminResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    category_id: int
-    name: str
-    slug: str
-    description: str | None
-    image_url: str | None
-    display_order: int
-    is_active: bool
-    created_at: datetime
-    updated_at: datetime
-
-
 class ProductCreate(BaseModel):
     category_id: int = Field(gt=0)
-    subcategory_id: int | None = Field(default=None, gt=0)
     name: str = Field(min_length=1, max_length=160)
     slug: str = Field(min_length=1, max_length=180, pattern=r"^[a-z0-9-]+$")
     description: str | None = None
@@ -142,7 +106,6 @@ class ProductCreate(BaseModel):
 
 class ProductUpdate(BaseModel):
     category_id: int | None = Field(default=None, gt=0)
-    subcategory_id: int | None = Field(default=None, gt=0)
     name: str | None = Field(default=None, min_length=1, max_length=160)
     slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9-]+$")
     description: str | None = None
@@ -158,7 +121,6 @@ class ProductAdminResponse(BaseModel):
 
     id: int
     category_id: int
-    subcategory_id: int | None
     name: str
     slug: str
     description: str | None
@@ -185,6 +147,7 @@ class BusinessSettingsResponse(BaseModel):
     shop_longitude: Decimal
     currency: str
     is_active: bool
+    menu_availability_policy: Literal["all_active", "available_only"] = "available_only"
     updated_at: datetime
 
 
@@ -199,6 +162,7 @@ class BusinessSettingsUpdate(BaseModel):
     shop_longitude: Decimal | None = Field(default=None, ge=Decimal("-180"), le=Decimal("180"))
     currency: str | None = Field(default=None, min_length=3, max_length=8)
     is_active: bool | None = None
+    menu_availability_policy: Literal["all_active", "available_only"] | None = None
 
 
 class DeliverySettingsResponse(BaseModel):

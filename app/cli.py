@@ -220,7 +220,6 @@ def seed_database(db: Session) -> dict[str, int]:
                 db.add(
                     Product(
                         category_id=category.id,
-                        subcategory_id=None,
                         name=item_name,
                         slug=product_slug,
                         price=price,

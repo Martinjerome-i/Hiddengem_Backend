@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.cli import seed_database
 from app.core.auth import hash_password
 from app.core.config import Settings
-from app.models import AdminUser, Category, DeliverySettings, Product, Subcategory
+from app.models import AdminUser, Category, DeliverySettings, Product
 
 
 def test_product_negative_price_rejected_at_db(db_session: Session) -> None:
@@ -37,18 +37,6 @@ def test_category_unique_slug_constraint(db_session: Session) -> None:
     db_session.add(Category(name="Cat 1", slug="dup-slug"))
     db_session.flush()
     db_session.add(Category(name="Cat 2", slug="dup-slug"))
-    with pytest.raises(IntegrityError):
-        db_session.flush()
-    db_session.rollback()
-
-
-def test_subcategory_unique_slug_per_category(db_session: Session) -> None:
-    cat = Category(name="Cat", slug="cat-sub-uq")
-    db_session.add(cat)
-    db_session.flush()
-    db_session.add(Subcategory(category_id=cat.id, name="Sub 1", slug="same-sub"))
-    db_session.flush()
-    db_session.add(Subcategory(category_id=cat.id, name="Sub 2", slug="same-sub"))
     with pytest.raises(IntegrityError):
         db_session.flush()
     db_session.rollback()

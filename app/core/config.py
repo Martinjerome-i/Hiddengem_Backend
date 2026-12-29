@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     WHATSAPP_SESSION_TTL_MINUTES: int = Field(default=60, ge=5, le=1440)
     SUPER_ADMIN_SETUP_SECRET: str = ""
 
+    # Optional persistent product image object storage (Cloudinary free tier / S3-compatible CDN)
+    CLOUDINARY_CLOUD_NAME: str = ""
+    CLOUDINARY_API_KEY: str = ""
+    CLOUDINARY_API_SECRET: str = ""
+    CLOUDINARY_UPLOAD_FOLDER: str = "hiddengem/products"
+
     @field_validator("CORS_ALLOWED_ORIGINS", "TRUSTED_HOSTS", mode="before")
     @classmethod
     def parse_comma_separated(cls, value: list[str] | str) -> list[str]:

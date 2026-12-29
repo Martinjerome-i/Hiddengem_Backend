@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.cli import seed_database
 from app.core.auth import hash_password
-from app.models import AdminRole, AdminUser, Category, Product, Subcategory
+from app.models import AdminRole, AdminUser, Category, Product
 
 
 def test_catalog_endpoints_preserve_list_by_default_and_paginate_when_requested(
@@ -91,28 +91,6 @@ def test_categories_subcategories_and_users_pagination(
     assert c1.json()["total_pages"] == 2
     assert len(c1.json()["items"]) == 10
     assert len(c2.json()["items"]) == 1
-
-    # Subcategories paginated + category filter
-    cat = db_session.query(Category).first()
-    assert cat is not None
-    db_session.add_all(
-        [
-            Subcategory(category_id=cat.id, name="Sub A", slug="sub-a", display_order=1, is_active=True),
-            Subcategory(category_id=cat.id, name="Sub B", slug="sub-b", display_order=2, is_active=False),
-        ]
-    )
-    db_session.commit()
-
-    sub_raw = client.get("/api/v1/admin/subcategories", headers=super_admin_headers)
-    assert sub_raw.status_code == 200 and isinstance(sub_raw.json(), list)
-
-    sub_pag = client.get(
-        f"/api/v1/admin/subcategories?paginated=true&category_id={cat.id}&is_active=true",
-        headers=super_admin_headers,
-    )
-    assert sub_pag.status_code == 200
-    assert sub_pag.json()["total"] == 1
-    assert sub_pag.json()["items"][0]["slug"] == "sub-a"
 
     # Admin Users paginated + role filter
     db_session.add(

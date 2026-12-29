@@ -10,7 +10,6 @@ from app.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.product import Product
-    from app.models.subcategory import Subcategory
 
 
 class Category(TimestampMixin, Base):
@@ -29,10 +28,6 @@ class Category(TimestampMixin, Base):
     display_order: Mapped[int] = mapped_column(Integer, default=0, index=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
 
-    subcategories: Mapped[list["Subcategory"]] = relationship(
-        back_populates="category",
-        order_by="Subcategory.display_order, Subcategory.id",
-    )
     products: Mapped[list["Product"]] = relationship(
         back_populates="category",
         order_by="Product.display_order, Product.id",
