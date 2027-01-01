@@ -1,4 +1,4 @@
-"""Integration and failure-scenario tests for Phase 6B Dual Image Management & /deen."""
+"""Integration and failure-scenario tests for Phase 6B Dual Image Management & /dnone."""
 
 import io
 from PIL import Image
@@ -18,7 +18,7 @@ def _make_sample_png_bytes() -> bytes:
     return buf.getvalue()
 
 
-def test_deen_authorization_and_feature_toggle_preserves_images(
+def test_dnone_authorization_and_feature_toggle_preserves_images(
     client: TestClient,
     db_session: Session,
     super_admin_headers: dict[str, str],
@@ -28,14 +28,14 @@ def test_deen_authorization_and_feature_toggle_preserves_images(
     seed_database(db_session)
 
     # Unauthenticated -> 401
-    assert client.get("/api/v1/admin/deen/settings").status_code == 401
+    assert client.get("/api/v1/admin/dnone/settings").status_code == 401
 
     # Normal admin and manager -> 403
-    assert client.get("/api/v1/admin/deen/settings", headers=admin_headers).status_code == 403
-    assert client.get("/api/v1/admin/deen/settings", headers=manager_headers).status_code == 403
+    assert client.get("/api/v1/admin/dnone/settings", headers=admin_headers).status_code == 403
+    assert client.get("/api/v1/admin/dnone/settings", headers=manager_headers).status_code == 403
     assert (
         client.patch(
-            "/api/v1/admin/deen/settings",
+            "/api/v1/admin/dnone/settings",
             headers=admin_headers,
             json={"product_image_upload_enabled": False},
         ).status_code
@@ -43,7 +43,7 @@ def test_deen_authorization_and_feature_toggle_preserves_images(
     )
 
     # Super Admin -> 200, default ON
-    r = client.get("/api/v1/admin/deen/settings", headers=super_admin_headers)
+    r = client.get("/api/v1/admin/dnone/settings", headers=super_admin_headers)
     assert r.status_code == 200
     assert r.json()["product_image_upload_enabled"] is True
 
@@ -53,9 +53,9 @@ def test_deen_authorization_and_feature_toggle_preserves_images(
     prod.image_url = "/wp-content/themes/emg-topas/assets/img/menu/menu-snacks.png"
     db_session.commit()
 
-    # Turn OFF via /deen
+    # Turn OFF via /dnone
     off = client.patch(
-        "/api/v1/admin/deen/settings",
+        "/api/v1/admin/dnone/settings",
         headers=super_admin_headers,
         json={"product_image_upload_enabled": False},
     )
@@ -80,7 +80,7 @@ def test_deen_authorization_and_feature_toggle_preserves_images(
 
     # Turn ON again -> public menu returns product image
     on = client.patch(
-        "/api/v1/admin/deen/settings",
+        "/api/v1/admin/dnone/settings",
         headers=super_admin_headers,
         json={"product_image_upload_enabled": True},
     )

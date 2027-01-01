@@ -1,4 +1,4 @@
-"""Admin business, delivery, and Super Admin (/deen) feature settings endpoints."""
+"""Admin business, delivery, and Super Admin (/dnone) feature settings endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -12,8 +12,8 @@ from app.schemas.admin import (
     BusinessSettingsResponse,
     BusinessSettingsUpdate,
     CloudinaryStatusSummary,
-    DeenSettingsResponse,
-    DeenSettingsUpdate,
+    DnoneSettingsResponse,
+    DnoneSettingsUpdate,
     DeliverySettingsResponse,
     DeliverySettingsUpdate,
 )
@@ -37,12 +37,12 @@ def _get_or_404_business(db: Session) -> BusinessSettings:
     return settings
 
 
-def _build_deen_response(db: Session, *, force_refresh: bool = False) -> DeenSettingsResponse:
+def _build_dnone_response(db: Session, *, force_refresh: bool = False) -> DnoneSettingsResponse:
     biz = db.scalar(select(BusinessSettings).order_by(BusinessSettings.id.asc()).limit(1))
     upload_enabled = bool(biz.product_image_upload_enabled) if biz is not None else True
     cloud_row, warn_level = refresh_cloudinary_status(db, force=force_refresh)
     queue_counts = get_backup_queue_counts(db)
-    return DeenSettingsResponse(
+    return DnoneSettingsResponse(
         product_image_upload_enabled=upload_enabled,
         cloudinary=CloudinaryStatusSummary(
             usage_percent=cloud_row.usage_percent,
@@ -109,22 +109,22 @@ def update_delivery_settings_endpoint(
     return DeliverySettingsResponse.model_validate(settings)
 
 
-# --- Super Admin Only (/deen) Feature Controls & Storage Diagnostics ---
+# --- Super Admin Only (/dnone) Feature Controls & Storage Diagnostics ---
 
-@router.get("/deen/settings", response_model=DeenSettingsResponse)
-def get_deen_settings(
+@router.get("/dnone/settings", response_model=DnoneSettingsResponse)
+def get_dnone_settings(
     _: AdminUser = Depends(SUPER_ADMIN_ONLY),
     db: Session = Depends(get_db),
-) -> DeenSettingsResponse:
-    return _build_deen_response(db, force_refresh=False)
+) -> DnoneSettingsResponse:
+    return _build_dnone_response(db, force_refresh=False)
 
 
-@router.patch("/deen/settings", response_model=DeenSettingsResponse)
-def update_deen_settings(
-    payload: DeenSettingsUpdate,
+@router.patch("/dnone/settings", response_model=DnoneSettingsResponse)
+def update_dnone_settings(
+    payload: DnoneSettingsUpdate,
     _: AdminUser = Depends(SUPER_ADMIN_ONLY),
     db: Session = Depends(get_db),
-) -> DeenSettingsResponse:
+) -> DnoneSettingsResponse:
     biz = db.scalar(select(BusinessSettings).order_by(BusinessSettings.id.asc()).limit(1))
     if biz is None:
         biz = BusinessSettings(product_image_upload_enabled=payload.product_image_upload_enabled)
@@ -132,21 +132,21 @@ def update_deen_settings(
     else:
         biz.product_image_upload_enabled = payload.product_image_upload_enabled
     db.commit()
-    return _build_deen_response(db, force_refresh=False)
+    return _build_dnone_response(db, force_refresh=False)
 
 
-@router.post("/deen/storage/refresh", response_model=DeenSettingsResponse)
-def refresh_deen_storage_status(
+@router.post("/dnone/storage/refresh", response_model=DnoneSettingsResponse)
+def refresh_dnone_storage_status(
     _: AdminUser = Depends(SUPER_ADMIN_ONLY),
     db: Session = Depends(get_db),
-) -> DeenSettingsResponse:
-    return _build_deen_response(db, force_refresh=True)
+) -> DnoneSettingsResponse:
+    return _build_dnone_response(db, force_refresh=True)
 
 
-@router.post("/deen/backup/process", response_model=DeenSettingsResponse)
-def run_deen_backup_queue(
+@router.post("/dnone/backup/process", response_model=DnoneSettingsResponse)
+def run_dnone_backup_queue(
     _: AdminUser = Depends(SUPER_ADMIN_ONLY),
     db: Session = Depends(get_db),
-) -> DeenSettingsResponse:
+) -> DnoneSettingsResponse:
     process_pending_backup_jobs(db, limit=25)
-    return _build_deen_response(db, force_refresh=False)
+    return _build_dnone_response(db, force_refresh=False)

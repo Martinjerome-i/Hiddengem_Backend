@@ -198,13 +198,13 @@ class BackupQueueSummary(BaseModel):
     dead_letter: int
 
 
-class DeenSettingsResponse(BaseModel):
+class DnoneSettingsResponse(BaseModel):
     product_image_upload_enabled: bool
     cloudinary: CloudinaryStatusSummary
     backup_queue: BackupQueueSummary
 
 
-class DeenSettingsUpdate(BaseModel):
+class DnoneSettingsUpdate(BaseModel):
     product_image_upload_enabled: bool
 
 
